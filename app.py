@@ -1,3 +1,5 @@
+import json
+
 import joblib
 import pandas as pd
 from flask import Flask, jsonify, render_template_string, request
@@ -11,6 +13,8 @@ df = pd.read_csv("veri.csv")
 egitim, test = train_test_split(df, test_size=0.2, random_state=42)
 tahminler = model.predict(test[["m2"]])
 iller = pd.read_csv("iller.csv").fillna(0).values.tolist()
+with open("harita.json", encoding="utf-8") as dosya:
+    harita = json.load(dosya)
 BILGI = {
     "r2": f"{r2_score(test.fiyat, tahminler):.2f}",
     "mae": float(mean_absolute_error(test.fiyat, tahminler)),
@@ -35,7 +39,7 @@ def api():
 def ana():
     tablo = [(m, tahmin_et(m)) for m in (60, 80, 100, 120, 150, 200)]
     return render_template_string(SAYFA, b=BILGI, tablo=tablo,
-                                  veri=df[["m2", "fiyat"]].values.tolist(), iller=iller)
+                                  veri=df[["m2", "fiyat"]].values.tolist(), iller=iller, harita=harita)
 
 
 SAYFA = """<!doctype html>
@@ -60,9 +64,19 @@ input[type=range]{width:100%;margin:16px 0}
 table{width:100%;border-collapse:collapse}
 td,th{text-align:right;padding:8px;border-bottom:1px solid #cfd9e4}
 svg{width:100%;height:auto;font-size:12px}
+#harita path{stroke:#fff;stroke-width:1;cursor:pointer}
+#harita path:hover,#harita path:focus{filter:brightness(1.3);stroke:#14283d;stroke-width:2;outline:none}
+#harita path.secili{fill:#d9822b!important;stroke:#14283d;stroke-width:2.5}
+#secilen{font-size:1.2rem;font-weight:700}
 </style></head><body>
 <header><div><h1>Evin kaç lira eder?</h1>Metrekareyi seç, makine öğrenmesi modeli fiyatı tahmin etsin.</div></header>
 <main>
+<section><h2>Haritadan ilini seç</h2>
+<svg id="harita" viewBox="0 0 {{ harita.w }} {{ harita.h }}" aria-label="Türkiye il haritası">
+{% for ad, yol in harita.iller.items() %}<path d="{{ yol }}" data-il="{{ ad }}" tabindex="0" role="button" aria-label="{{ ad }}"><title></title></path>{% endfor %}
+</svg>
+<p id="secilen" aria-live="polite"></p>
+<small>Koyu renk daha yüksek m² fiyatı demektir.</small></section>
 <div class="iki">
 <section>
 <h2>Tahmin</h2>
@@ -77,7 +91,7 @@ svg{width:100%;height:auto;font-size:12px}
 </div>
 <section><h2>Veriler ve model doğrusu</h2>
 <svg id="grafik" viewBox="0 0 640 320" role="img" aria-label="Metrekare ve fiyat dağılım grafiği"></svg>
-Mavi noktalar veri, turuncu çizgi modelin tahmini, büyük nokta seçtiğin ev.</section>
+Mavi noktalar modelin örnek eğitim verisi, turuncu çizgi modelin tahmini, büyük nokta seçtiğin ev.</section>
 <div class="iki">
 <section><h2>Örnek büyüklükler</h2>
 <table id="tablo"><tr><th>m²</th><th>Tahmini fiyat (TL)</th></tr>
@@ -87,7 +101,7 @@ Mavi noktalar veri, turuncu çizgi modelin tahmini, büyük nokta seçtiğin ev.
 <p>Doğrusal regresyon kullanılıyor:<br><strong>fiyat = {{ "%.0f"|format(b.egim) }} × m² + {{ "%.0f"|format(b.sabit) }}</strong></p>
 <p>{{ b.toplam }} kaydın {{ b.egitim }} tanesiyle eğitildi, {{ b.test }} tanesiyle sınandı.</p>
 <p>R² = {{ b.r2 }} (1’e yaklaştıkça uyum artar).</p>
-<p>Veriler ödev için üretilmiş örnek verilerdir, gerçek piyasa fiyatı değildir.</p></section>
+</section>
 </div>
 </main>
 <script>
@@ -130,4 +144,23 @@ tabloCiz();
 $("kaydir").oninput=e=>{$("sayi").value=e.target.value;guncelle(e.target.value)};
 $("sayi").onchange=e=>{$("kaydir").value=e.target.value;guncelle(e.target.value)};
 guncelle(100);
+const yollar=[...document.querySelectorAll("#harita path")];
+const enYuksek=Math.max(...iller.map(i=>i[1]));
+function isaretle(){
+ const [ad,f]=iller[$("il").selectedIndex];
+ for(const p of yollar)p.classList.toggle("secili",p.dataset.il===ad);
+ $("secilen").textContent=`${ad}: ${f?tl(f)+" / m²":"veri yok"}`;
+}
+for(const p of yollar){
+ const i=iller.findIndex(x=>x[0]===p.dataset.il), f=iller[i][1];
+ p.style.fill=`hsl(210 55% ${82-55*Math.sqrt(f/enYuksek)}%)`;
+ p.querySelector("title").textContent=`${p.dataset.il}: ${tl(f)} / m²`;
+ const sec=()=>{$("il").selectedIndex=i;$("il").onchange()};
+ p.onclick=sec;
+ p.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();sec()}};
+}
+$("il").addEventListener("change",isaretle);
+const eski=$("il").onchange;
+$("il").onchange=e=>{eski(e);if(!e)isaretle()};
+isaretle();
 </script></body></html>"""
