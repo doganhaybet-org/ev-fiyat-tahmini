@@ -10,6 +10,7 @@ df = pd.read_csv("veri.csv")
 # train.py ile aynı ayrım: başarı ölçüleri modelin görmediği veriden hesaplanır
 egitim, test = train_test_split(df, test_size=0.2, random_state=42)
 tahminler = model.predict(test[["m2"]])
+iller = pd.read_csv("iller.csv").fillna(0).values.tolist()
 BILGI = {
     "r2": f"{r2_score(test.fiyat, tahminler):.2f}",
     "mae": float(mean_absolute_error(test.fiyat, tahminler)),
@@ -34,7 +35,7 @@ def api():
 def ana():
     tablo = [(m, tahmin_et(m)) for m in (60, 80, 100, 120, 150, 200)]
     return render_template_string(SAYFA, b=BILGI, tablo=tablo,
-                                  veri=df[["m2", "fiyat"]].values.tolist())
+                                  veri=df[["m2", "fiyat"]].values.tolist(), iller=iller)
 
 
 SAYFA = """<!doctype html>
@@ -65,10 +66,12 @@ svg{width:100%;height:auto;font-size:12px}
 <div class="iki">
 <section>
 <h2>Tahmin</h2>
+<label>İl <select id="il"></select></label><br><br>
 <label>Metrekare <input type="number" id="sayi" min="40" max="250" value="100"></label>
 <input type="range" id="kaydir" min="40" max="250" value="100" aria-label="Metrekare">
 <div class="fiyat" id="fiyat" aria-live="polite"></div>
 <p id="detay"></p>
+<small>İl ortalaması: TCMB konut birim fiyatı, 2026 3. çeyrek (EvEksper derlemesi, 13.11.2026). Büyüklük etkisi: örnek veriyle eğitilen model.</small>
 </section>
 <section class="alan"><div id="oda"></div></section>
 </div>
@@ -77,7 +80,7 @@ svg{width:100%;height:auto;font-size:12px}
 Mavi noktalar veri, turuncu çizgi modelin tahmini, büyük nokta seçtiğin ev.</section>
 <div class="iki">
 <section><h2>Örnek büyüklükler</h2>
-<table><tr><th>m²</th><th>Tahmini fiyat (TL)</th></tr>
+<table id="tablo"><tr><th>m²</th><th>Tahmini fiyat (TL)</th></tr>
 {% for m, f in tablo %}<tr><td>{{ m }}</td><td>{{ "{:,.0f}".format(f).replace(",", ".") }}</td></tr>{% endfor %}
 </table></section>
 <section><h2>Model nasıl çalışıyor?</h2>
@@ -90,6 +93,11 @@ Mavi noktalar veri, turuncu çizgi modelin tahmini, büyük nokta seçtiğin ev.
 <script>
 const veri={{ veri|tojson }}, b={{ b|tojson }};
 const $=id=>document.getElementById(id);
+const iller={{ iller|tojson }}.sort((a,c)=>a[0].localeCompare(c[0],"tr"));
+for(const [ad,f] of iller)$("il").add(new Option(f?ad:ad+" (veri yok)",f));
+$("il").selectedIndex=iller.findIndex(i=>i[0]==="Ankara");
+// 100 m² seçildiğinde sonuç tam olarak il ortalaması × 100 olur
+const oran=()=>+$("il").value*100/(b.egim*100+b.sabit);
 const tl=n=>Math.round(n).toLocaleString("tr-TR")+" TL";
 const enUst=Math.max(...veri.map(d=>d[1]))*1.05;
 const X=m=>60+(m-40)/210*560, Y=f=>290-f/enUst*270;
@@ -107,12 +115,18 @@ async function guncelle(m){
   const c=await (await fetch("/api/tahmin?m2="+encodeURIComponent(m))).json();
   if(no!==sira)return;
   if(c.hata){$("fiyat").textContent="";$("detay").textContent=c.hata;return}
-  $("fiyat").textContent=tl(c.fiyat);
-  $("detay").textContent=`Metrekare başı ${tl(c.fiyat/c.m2)}. Modelin ortalama hatasına göre yaklaşık aralık: ${tl(c.fiyat-b.mae)} ile ${tl(c.fiyat+b.mae)}.`;
+  const k=oran();
+  if(!k){$("fiyat").textContent="";$("detay").textContent="Bu il için henüz fiyat girilmedi."}else{
+  $("fiyat").textContent=tl(c.fiyat*k);
+  $("detay").textContent=`Metrekare başı ${tl(c.fiyat*k/c.m2)}. Yaklaşık aralık: ${tl((c.fiyat-b.mae)*k)} ile ${tl((c.fiyat+b.mae)*k)}.`}
   $("secim").setAttribute("cx",X(c.m2));$("secim").setAttribute("cy",Y(c.fiyat));
   $("oda").style.height=Math.sqrt(c.m2/250)*200+"px";$("oda").textContent=c.m2+" m²";
  }catch{$("detay").textContent="Sunucuya ulaşılamadı, tekrar deneyin."}
 }
+function tabloCiz(){const k=oran();
+ $("tablo").innerHTML="<tr><th>m²</th><th>Tahmini fiyat</th></tr>"+[60,80,100,120,150,200].map(m=>`<tr><td>${m}</td><td>${k?tl((b.egim*m+b.sabit)*k):"veri yok"}</td></tr>`).join("")}
+$("il").onchange=()=>{tabloCiz();guncelle($("sayi").value)};
+tabloCiz();
 $("kaydir").oninput=e=>{$("sayi").value=e.target.value;guncelle(e.target.value)};
 $("sayi").onchange=e=>{$("kaydir").value=e.target.value;guncelle(e.target.value)};
 guncelle(100);
